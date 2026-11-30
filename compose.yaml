@@ -1,0 +1,60 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "127.0.0.1:3001:3001"
+    init: true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  https:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+  turn:
+    image: coturn/coturn:4.19.2-r0
+    profiles: ["relay"]
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        : "$${TURN_SECRET:?Set TURN_SECRET in .env}"
+        : "$${TURN_PUBLIC_IP:?Set TURN_PUBLIC_IP in .env}"
+        exec turnserver -c /etc/coturn/turnserver.conf \
+          --static-auth-secret="$${TURN_SECRET}" \
+          --realm="$${TURN_REALM:-nearby}" \
+          --external-ip="$${TURN_PUBLIC_IP}"
+    ports:
+      - "3478:3478/udp"
+      - "3478:3478/tcp"
+      - "49160-49200:49160-49200/udp"
+    volumes:
+      - ./deploy/turnserver.conf:/etc/coturn/turnserver.conf:ro
+
+volumes:
+  caddy_data:
+  caddy_config:
